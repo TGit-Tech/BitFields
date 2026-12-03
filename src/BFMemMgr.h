@@ -1,3 +1,5 @@
+#pragma once
+
 #include <BitFields.h>
 #include <EEPROM.h>
 #include <TGTDB.h>
