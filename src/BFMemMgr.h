@@ -4,6 +4,8 @@
 #include <EEPROM.h>
 #include <TGTDB.h>
 
+#define INONE     0xFFFF  ///< Integer NONE/UNSET
+
 class BFMemMgr {
 public:
   BFMemMgr(uint16_t _StartAddr, uint16_t _EndAddr): StartAddr(_StartAddr), EndAddr(_EndAddr) {
