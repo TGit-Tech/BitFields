@@ -1,17 +1,6 @@
 #include <BitFields.h>
-
-#define BNONE     0xFF    ///< Byte NONE/UNSET sentinel
-#define INONE     0xFFFF  ///< Integer NONE/UNSET sentinel
-#define SETG_ENDADDR 0x0200
-
-// Comment-out for actual usage (RAM simulation functions)
-byte RAMMem[SETG_ENDADDR];                                    // Just a byte[] of RAM memory
-void RAMWrite(byte _Addr, byte _Val) {RAMMem[_Addr] = _Val;}  // Sim Function for RAM memory write.
-byte RAMRead(uint16_t _Addr) {return RAMMem[_Addr];}          // Sim Function for RAM memory read.
-void InitRAMMem() {memset(RAMMem, 0xFF, sizeof(RAMMem));}     // Sim Function to initialize RAMMem to 0xFF.
-
-#define PMEMWRITE      RAMWrite   // Function name to write bytes in memory
-#define PMEMREAD       RAMRead    // Function name to read bytes from memory
+#include <EEPROM.h>
+#include <TGTDB.h>
 
 class BFMemMgr {
 public:
@@ -31,9 +20,9 @@ public:
     uint16_t FreeAddr = INONE;
     uint16_t Addr = StartAddr;
     while(Addr<EndAddr) {
-      uint8_t sz = PMEMREAD(Addr);
+      uint8_t sz = pmemRead(Addr);
       if(sz==0||sz>18) {if(FreeAddr==INONE) FreeAddr = Addr; break;} // BitField only supports 16-bytes payload + size + dsID = 18
-      uint8_t dsID = PMEMREAD(Addr+1);
+      uint8_t dsID = pmemRead(Addr+1);
       if(dsID==_datasetID) {
         if(sz!=bf->totalBytes()+2) {
           DBDBAAERROR((sz),(bf->totalBytes()+2),("BFMemMgr::datasetID sz!=bf->totalBytes()+2\n"))
@@ -48,12 +37,12 @@ public:
       if(FreeAddr==INONE) {DBDBERROR(("BFMemMgr::datasetID Out-Of-Mem UseAddr==INONE FreeAddr==INONE\n")) OutOfMem=true; return false;}
       if(FreeAddr+bf->totalBytes()+2>EndAddr) {DBDBERROR(("BFMemMgr::datasetID Out-Of-Mem FreeAddr+bf->totalBytes()+2>EndAddr\n")) OutOfMem=true; return false;}
       UseAddr=FreeAddr;
-      PMEMWRITE(UseAddr,bf->totalBytes()+2); // Create new dataset at FreeAddr
-      PMEMWRITE(UseAddr+1,_datasetID);
-      for(uint8_t i=0; i<bf->totalBytes(); i++) { PMEMWRITE(UseAddr+2+i,bf->buff[i]); }
+      pmemWrite(UseAddr,bf->totalBytes()+2); // Create new dataset at FreeAddr
+      pmemWrite(UseAddr+1,_datasetID);
+      for(uint8_t i=0; i<bf->totalBytes(); i++) { pmemWrite(UseAddr+2+i,bf->buff[i]); }
     } else {
       if(UseAddr+bf->totalBytes()+2>EndAddr) {DBDBERROR(("BFMemMgr::datasetID Out-Of-Mem UseAddr+bf->totalBytes()+2>EndAddr\n")) OutOfMem=true; return false;}
-      for(uint8_t i=0; i<bf->totalBytes(); i++) { bf->buff[i] = PMEMREAD(UseAddr+2+i); }
+      for(uint8_t i=0; i<bf->totalBytes(); i++) { bf->buff[i] = pmemRead(UseAddr+2+i); }
     }
     return UseAddr!=INONE;
   }
@@ -61,14 +50,16 @@ public:
   void setValue(byte _FieldIdx, int _val) {
     if(OutOfMem||bf==nullptr||UseAddr==INONE) return;
     bf->setValue(_FieldIdx,_val);
-    for(uint8_t i=0; i<bf->totalBytes(); i++) { PMEMWRITE(UseAddr+2+i,bf->buff[i]); }
+    for(uint8_t i=0; i<bf->totalBytes(); i++) { pmemWrite(UseAddr+2+i,bf->buff[i]); }
   }
 
   int getValue(byte _FieldIdx) {
     if(OutOfMem||bf==nullptr||UseAddr==INONE) return 0;
     return bf->getValue(_FieldIdx);
   }
-
+protected:
+  virtual uint8_t pmemRead(int _addr) { return EEPROM.read(_addr); }
+  virtual void pmemWrite(int _addr, uint8_t _value) { EEPROM.update(_addr, _value); }
 private:
   BitField* bf = nullptr;
   uint16_t StartAddr=0;
