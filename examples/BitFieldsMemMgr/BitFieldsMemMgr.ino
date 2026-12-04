@@ -1,41 +1,52 @@
 #include <BFMemMgr.h>
 
-BFMemMgr bfm(0,SETG_ENDADDR);
+class bfMem : public BFMemMgr {
+public:
+  bfMem() : BFMemMgr(0,0x0300) { memset(RAM_EEPROM, 0xFF, sizeof(RAM_EEPROM)); }
+protected:
+  uint8_t pmemRead(int _addr) override { return RAM_EEPROM[_addr]; }
+  void pmemWrite(int _addr, uint8_t _value) override { RAM_EEPROM[_addr]=_value; }
+private:
+  uint8_t RAM_EEPROM[0x0300];
+};
+
+bfMem bfm;
 
 void setup() {
   Serial.begin(115200);
-  // put your setup code here, to run once:
-  InitRAMMem();
-  int bfOnOff[] = {6,1,1,6,1,1};
-  int bfAnother[] = {6,6,6};
-
-  bfm.datasetID(0,bfOnOff);
-  bfm.setValue(0, 33);
-  bfm.setValue(1, true);
-  bfm.setValue(2, false);
-  bfm.setValue(3, 22);
-
-  Serial.println(bfm.getValue(0));
-  Serial.println(bfm.getValue(1));
-  Serial.println(bfm.getValue(2));
-  Serial.println(bfm.getValue(3));
-
   
-  bfm.datasetID(1, bfAnother);
-  bfm.setValue(0, 1);
-  bfm.setValue(1, 2);
-  bfm.setValue(2, 3);
+  // BitFieldDefs
+  int bfOnOff[] = {6,1,1,6,1,1};  // 0
+  int bfAnother[] = {6,6,6};      // 1
+  
+  bfm.AddBitFieldDef(bfOnOff);
+  bfm.AddBitFieldDef(bfAnother);
+  
+  // put your setup code here, to run once:
+  // bfm.set(uint8_t _dataUID, uint8_t _defIdx, uint8_t _fieldIdx, int _val)
+  bfm.set(0,0,0,33);
+  bfm.set(0,0,1,true);
+  bfm.set(0,0,2,false);
+  bfm.set(0,0,3,22);
+  
+  // bfm.get(_dataUID, _defIdx, _fieldIdx)
+  Serial.println(bfm.get(0,0,0));
+  Serial.println(bfm.get(0,0,1));
+  Serial.println(bfm.get(0,0,2));
+  Serial.println(bfm.get(0,0,3));
 
-  bfm.datasetID(0,bfOnOff);
-  Serial.println(bfm.getValue(0));
-  Serial.println(bfm.getValue(1));
-  Serial.println(bfm.getValue(2));
-  Serial.println(bfm.getValue(3));
+  bfm.set(1,1,0,10);
+  bfm.set(1,1,1,20);
+  bfm.set(1,1,2,30);
 
-  bfm.datasetID(1, bfAnother);
-  Serial.println(bfm.getValue(0));
-  Serial.println(bfm.getValue(1));
-  Serial.println(bfm.getValue(2));
+  Serial.println(bfm.get(1,1,0));
+  Serial.println(bfm.get(1,1,1));
+  Serial.println(bfm.get(1,1,2));
+
+  Serial.println(bfm.get(0,0,0));
+  Serial.println(bfm.get(0,0,1));
+  Serial.println(bfm.get(0,0,2));
+  Serial.println(bfm.get(0,0,3)); 
   
 }
 
