@@ -1,187 +1,365 @@
-# BitFields
-Stores and retrieves user-defined bit-width values in standard Byte[] form
+# BitFieldMemory
 
+A compact persistent memory manager for Arduino that stores user-defined data structures as continuously packed bits in EEPROM (or another persistent-memory backend).
 
-A lightweight C++ bit-packing utility for storing multiple user-defined integer fields in a compact, contiguous byte array.
+`BitFieldMemory` lets an application define its own data types, assign those types to persistent data UIDs, and read or write individual fields without reserving fixed-size records or byte-aligning every field.
 
-`BitField` allows fields of different widths and signedness to share the same storage, minimizing memory usage while providing simple indexed access through `setValue()` and `getValue()`.
-
-Designed for embedded systems and Arduino-based applications where memory efficiency and predictable byte storage are important.
+The result is efficient use of limited EEPROM space.
 
 ## Features
 
-- Variable-width fields from 1 to 16 bits (with the current `int` interface).
-- Independently configurable signed and unsigned fields.
-- Signed values use conventional two's-complement representation.
-- Automatic bit packing across byte boundaries.
-- Compact, contiguous byte-array storage.
-- Simple indexed read/write interface.
-- Storage can be loaded from or saved to EEPROM, flash, or other byte-addressable memory.
+- User-defined data types and field widths.
+- Signed and unsigned integer fields.
+- Continuous bit packing with no byte-alignment requirement.
+- One-byte persistent type assignment per data UID.
+- Automatic allocation and memory tracking.
+- Deleted data definitions can be reassigned to a different type.
+- Reassignment automatically expands or contracts the packed data pool while preserving subsequent records.
+- EEPROM is the default backend, with virtual read/write functions for alternative memory implementations.
+- No dynamic allocation required for the field definitions.
 
-## Installation
+## How it works
 
-Include `BitFields.h` in your project:
+There are two parts to the persistent memory layout.
 
-```cpp
-#include "BitFields.h"
-```
+### 1. Data definition table
 
-The header uses Arduino types and includes `TGTDB.h` for optional project debugging support.
+Each data UID has one byte identifying its assigned data type.
 
-`Config.h` is included automatically when available.
+The definition table grows downward from `EndAddr`.
 
-## Defining Fields
+For example:
 
-Field definitions are supplied as an integer array during construction.
+| Data UID | Stored type |
+|---:|---:|
+| 0 | 0x00 |
+| 1 | 0x01 |
+| 2 | 0xFE |
+| 3 | 0x02 |
+| 4 | 0x00 |
 
-- **Positive values:** Unsigned field widths.
-- **Negative values:** Signed field widths, including one sign bit.
+Each assigned UID consumes one byte, regardless of the size of its data.
 
-For signed fields, the absolute value specifies the total width, including the sign bit.
+### 2. Packed data pool
 
-### Example
+The actual field data is stored continuously, beginning at `StartAddr`.
 
-```cpp
-const int Fields[] = {8, -16, 5, -11, 2};
+The data is packed bit-by-bit according to the field widths registered for each data type.
 
-BitField bf(Fields, 5);
-```
+Fields do not need to start or end on byte boundaries. This avoids wasted space caused by conventional byte-aligned structures.
 
-This defines five fields:
+### EEPROM cost
 
-| Index | Definition | Payload bits | Total bits | Type |
-|---:|---:|---:|---:|---|
-| 0 | 8 | 8 | 8 | Unsigned |
-| 1 | -16 | 15 | 16 | Signed |
-| 2 | 5 | 5 | 5 | Unsigned |
-| 3 | -11 | 10 | 11 | Signed |
-| 4 | 2 | 2 | 2 | Unsigned |
-| | | | **42** | **Total** |
+The total allocation is:
 
-The resulting storage requirement is:
+**1 byte per data UID + the sum of the assigned data types' field widths.**
 
-```cpp
-bf.totalBytes();  // Returns 6
-```
+The implementation also maintains a small amount of unused capacity as a buffer when checking new allocations.
 
-The final byte contains unused bits because storage is rounded up to the nearest whole byte.
+## Data type definitions
 
-## Reading and Writing Values
+A data type is defined using an array of integers.
 
-Two primary methods provide indexed access to the defined fields.
+- Positive values specify unsigned field widths.
+- Negative values specify signed field widths.
+- Each array element represents one field.
+- The absolute value specifies the number of bits allocated to that field.
 
-### setValue()
+Example:
 
 ```cpp
-void setValue(byte FieldIdx, int val);
+constexpr int BFONOFF[] = {6, 1, 1};
+constexpr int BFSONAR[] = {6, 1, 6, 1, 1, 3, -11};
+constexpr int BFANAIN[] = {4, 1, -16, -11, 3};
 ```
 
-Stores a value in the specified field.
+These definitions allocate:
+
+| Data type | Fields | Total bits |
+|---|---:|---:|
+| BFONOFF | 3 | 8 |
+| BFSONAR | 7 | 29 |
+| BFANAIN | 5 | 35 |
+
+Supported field widths:
+
+- Unsigned: 1–15 bits.
+- Signed: 1–16 bits.
+- A zero-width field is also permitted.
+
+The total field allocation for one data type cannot exceed 255 bits, and a data type cannot contain more than 255 fields.
+
+### Registering data types
+
+The application registers each data type in RAM during initialization:
 
 ```cpp
-bf.setValue(0, 200);
-bf.setValue(1, -1234);
-bf.setValue(2, 17);
-bf.setValue(3, -500);
-bf.setValue(4, 3);
+bfm.defineDataType(DTONOFF, BFONOFF);
+bfm.defineDataType(DTSONAR, BFSONAR);
+bfm.defineDataType(DTANAIN, BFANAIN);
 ```
 
-### getValue()
+The data type number is the persistent identifier stored in the data definition table.
+
+The definition arrays are referenced by the manager, not copied. Keep them available for the lifetime of the `BitFields` object. Global `constexpr` arrays are a convenient way to do this.
+
+## Assigning data UIDs
+
+A data UID identifies one persistent data block.
+
+Assign a data type to a UID with:
 
 ```cpp
-int getValue(byte FieldIdx);
+bfm.dataDef(DTONOFF, 0);
+bfm.dataDef(DTSONAR, 1);
+bfm.dataDef(DTANAIN, 2);
 ```
 
-Retrieves the value stored in the specified field.
+The call returns `true` when the assignment succeeds.
+
+Calling `dataDef(dataType, dataUID)` again with the same assignment is valid. This makes it useful to check persistent assignments during startup.
+
+If a UID is already assigned to a different active data type, the call returns `false`.
+
+### UID gaps
+
+UIDs do not have to be assigned consecutively, but avoiding gaps is recommended.
+
+For example, assigning UID 3 when UID 2 has never been assigned requires the intervening definition-table position to be marked with `DEL0BITS` (`0xFE`).
+
+These markers preserve the relationship between UID numbers and their definition-table positions without allocating any data bits.
+
+### Reading an assigned data type
 
 ```cpp
-int PumpSpeed = bf.getValue(0);
-int Pressure  = bf.getValue(1);
-int Mode      = bf.getValue(2);
-int Offset    = bf.getValue(3);
-int State     = bf.getValue(4);
+uint8_t dataType = bfm.dataDef(dataUID);
 ```
 
-Signed fields are automatically sign-extended when retrieved.
+This returns the raw stored definition byte. A deleted definition retains its deleted flag in this returned value.
 
-## Byte Storage
+## Reading and writing fields
 
-All packed data resides in the public byte array:
+The basic API is:
 
 ```cpp
-byte buff[16];
+bfm.set(dataUID, dataType, fieldIdx, value);
+bfm.get(dataUID, dataType, fieldIdx);
 ```
 
-The storage can be transferred to and from any byte-addressable memory.
+`set()` returns `true` when the field is valid and the value fits its defined bit width. It returns `false` for an invalid UID, type, field index, or value range.
 
-### Loading Data
+`get()` returns the field value as an `int`. On error, it returns zero; use the configured debug output to identify the error.
 
-Example using EEPROM or another persistent memory interface:
+### Field aliases
+
+For readability, the application can define aliases using the data type and field index.
 
 ```cpp
-for (int i = 0; i < bf.totalBytes(); i++) {
-    bf.buff[i] = PMEMREAD(StartAddr + i);
-}
+#define DTONOFF     0
+#define ONOFFPIN    DTONOFF, 0
+#define ONOFFPULLUP DTONOFF, 1
+#define ONOFFACTLOW DTONOFF, 2
 ```
 
-### Saving Data
+Then field access becomes:
 
 ```cpp
-for (int i = 0; i < bf.totalBytes(); i++) {
-    PMEMWRITE(StartAddr + i, bf.buff[i]);
-}
+bfm.set(0, ONOFFPIN, 33);
+bfm.set(0, ONOFFACTLOW, true);
+
+int pin = bfm.get(0, ONOFFPIN);
+int activeLow = bfm.get(0, ONOFFACTLOW);
 ```
 
-This separation between field definitions and byte storage allows the same data layout to be used with different storage mechanisms.
+The aliases are a convenience for keeping the data type and field index together. The manager still validates that the requested field belongs to the assigned data type.
 
-## Bit Layout
+## Deleting and reassigning data
 
-Fields are packed consecutively without byte-alignment requirements.
+A data UID can be deleted with:
 
-- Fields may begin or end anywhere within a byte.
-- Fields may span multiple bytes.
-- Bits within each field are stored most-significant-bit first.
-- The first field begins at bit 0 of `buff[0]`.
-
-For example, three fields defined as `{3, 5, 4}` occupy 12 bits:
-
-```text
-buff[0]                         buff[1]
-  Bit 7 6 5 4 3 2 1 0             Bit 7 6 5 4 3 2 1 0
-       [ Field 1 ][ Field 2 ]       [ Field 3 ][ unused ]
+```cpp
+bfm.dataDel(dataUID);
 ```
 
-The layout is deterministic as long as the same field definitions are used when writing and reading the data.
+Deletion sets bit 7 of the stored definition byte. The original data type is retained in the lower seven bits.
 
-## API Reference
+A deleted allocation is not immediately reclaimed. It remains part of the packed data layout until the UID is reassigned.
 
-| Method / Member | Description |
+To assign a new data type:
+
+```cpp
+bfm.dataDel(1);
+bfm.dataDef(DTONOFF, 1);
+```
+
+The manager compares the old and new allocation sizes and adjusts the packed data pool accordingly.
+
+- If the new definition is larger, subsequent data is shifted to make room.
+- If the new definition is smaller, subsequent data is shifted to close the space.
+- If both definitions use the same number of bits, no data movement is needed.
+
+The data belonging to subsequent UIDs is preserved during this operation.
+
+After reassignment, initialize the fields of the newly assigned data block before relying on their values. Reassignment changes the allocation; it does not establish application-specific default values.
+
+## Persistent definition compatibility
+
+**This is important when retaining EEPROM data across firmware updates.**
+
+The data type numbers and their associated field definitions are part of the persistent memory format.
+
+Once a data type has been used in persistent memory:
+
+- Do not change its field widths.
+- Do not change the order of its fields.
+- Do not change the meaning of its fields without a compatible migration.
+- Do not remove a previously used data type from the registered definitions.
+- Do not reuse an existing data type number for a different definition.
+
+Adding new data types is fine, provided existing type numbers and definitions remain unchanged.
+
+If an existing definition must be changed, use a new data type number and migrate or reinitialize the affected persistent data as appropriate.
+
+Changing an established definition without handling the existing data can result in incorrect field interpretation and data corruption.
+
+## Definition byte values
+
+The definition table uses the following byte ranges:
+
+| Byte value | Meaning |
 |---|---|
-| `BitField(defs, count)` | Constructs a bit-field layout |
-| `setValue(idx, val)` | Stores a field value |
-| `getValue(idx)` | Retrieves a field value |
-| `totalBytes()` | Returns required storage bytes |
-| `buff[]` | Public packed byte storage |
+| `0x00–0x7D` | Active data type definitions |
+| `0x80–0xFD` | Deleted definitions; lower seven bits retain the original type |
+| `0xFE` | `DEL0BITS` — zero-allocation marker |
+| `0xFF` | Never allocated |
 
-## Limitations
+Type IDs `0x7E` and `0x7F` are reserved. This prevents deleted markers from colliding with the special `0xFE` and `0xFF` values.
 
-Current implementation limits:
+There are 126 usable data type IDs: 0 through 125.
 
-- Maximum of 60 field definitions per instance.
-- Maximum storage of 16 bytes (128 bits).
-- `int` is used for value input and output; supported field widths should therefore not exceed the width of the platform's `int`.
-- Field indices must reference an existing definition.
-- Values must fit their assigned field width. Excess high bits are truncated.
-- The caller is responsible for using matching field definitions when loading previously stored data.
+## Memory management functions
 
-**Note:** The constructor does not currently validate field widths or total storage against the 16-byte buffer. Keep the combined field width within 128 bits and use valid field definitions.
+### `calcfreeBits()`
 
-## Design Philosophy
+Calculates the remaining free capacity in bits based on the current persistent definition table.
 
-`BitField` separates the definition of a data structure from its physical storage.
+The result is cached internally after the first calculation and updated by allocation and reassignment operations.
 
-Rather than dedicating a byte or integer to every variable, developers define exactly how many bits each value requires. The resulting packed byte array can then be stored, transmitted, or reconstructed independently of the original C++ variables.
+### `resetMemory()`
 
-This makes `BitField` particularly useful for embedded applications, compact configuration records, communication protocols, and persistent device settings.
+```cpp
+bfm.resetMemory();
+```
+
+Resets the configured memory range to `0xFF` and invalidates the cached free-space count.
+
+**Warning:** This erases all definitions and packed data in the configured memory range.
+
+## Using a different memory backend
+
+`BitFields` uses Arduino EEPROM by default:
+
+```cpp
+protected:
+  virtual uint8_t pmemRead(int _addr) {
+    return EEPROM.read(_addr);
+  }
+
+  virtual void pmemWrite(int _addr, uint8_t _value) {
+    EEPROM.update(_addr, _value);
+  }
+```
+
+Both functions are virtual, allowing an application to provide another memory backend.
+
+For example, a RAM-backed implementation is useful for testing:
+
+```cpp
+class bfMem : public BitFields<3> {
+public:
+  bfMem() : BitFields<3>(0, 0x02FF) {
+    memset(RAM_EEPROM, 0xFF, sizeof(RAM_EEPROM));
+  }
+
+protected:
+  uint8_t pmemRead(int addr) override {
+    return RAM_EEPROM[addr];
+  }
+
+  void pmemWrite(int addr, uint8_t value) override {
+    RAM_EEPROM[addr] = value;
+  }
+
+private:
+  uint8_t RAM_EEPROM[0x0300];
+};
+```
+
+The same `BitFields` interface is used regardless of the underlying storage implementation.
+
+## Basic initialization example
+
+```cpp
+#include "BitFieldMemory.h"
+
+#define DATATYPESDEFINED 3
+
+BitFields<DATATYPESDEFINED> bfm(0, 0x02FF);
+
+constexpr int BFONOFF[] = {6, 1, 1};
+constexpr int BFSONAR[] = {6, 1, 6, 1, 1, 3, -11};
+constexpr int BFANAIN[] = {4, 1, -16, -11, 3};
+
+#define DTONOFF 0
+#define DTSONAR 1
+#define DTANAIN 2
+
+#define ONOFFPIN    DTONOFF, 0
+#define ONOFFACTLOW DTONOFF, 2
+
+#define SNRTPIN   DTSONAR, 0
+#define SNROFFSET DTSONAR, 6
+
+void setup() {
+  Serial.begin(115200);
+
+  // Register the data type definitions.
+  bfm.defineDataType(DTONOFF, BFONOFF);
+  bfm.defineDataType(DTSONAR, BFSONAR);
+  bfm.defineDataType(DTANAIN, BFANAIN);
+
+  // Assign persistent UIDs.
+  if (!bfm.dataDef(DTONOFF, 0)) return;
+  if (!bfm.dataDef(DTSONAR, 1)) return;
+  if (!bfm.dataDef(DTANAIN, 2)) return;
+
+  // Write field values.
+  if (!bfm.set(0, ONOFFPIN, 33)) return;
+  if (!bfm.set(0, ONOFFACTLOW, true)) return;
+
+  if (!bfm.set(1, SNRTPIN, 20)) return;
+  if (!bfm.set(1, SNROFFSET, -280)) return;
+
+  // Read field values.
+  Serial.println(bfm.get(0, ONOFFPIN));
+  Serial.println(bfm.get(0, ONOFFACTLOW));
+
+  Serial.println(bfm.get(1, SNRTPIN));
+  Serial.println(bfm.get(1, SNROFFSET));
+}
+
+void loop() {
+}
+```
+
+## Requirements
+
+- Arduino-compatible C++ compiler.
+- Arduino EEPROM library for the default backend.
+- `TGTDB.h` for the project's debug/error reporting macros.
+
+The memory manager can also be derived from to provide a different persistent-memory backend.
 
 ---
+
+**BitFieldMemory** provides a way to define application-specific persistent data without committing to fixed-size structures or wasting EEPROM on byte alignment. The application defines the data; the manager handles its compact storage and allocation.

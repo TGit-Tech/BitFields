@@ -1,11 +1,10 @@
-#######################################
-# BitField Library Keywords
-#######################################
-
-BitField	KEYWORD1
-
-setValue	KEYWORD2
-getValue	KEYWORD2
-totalBytes	KEYWORD2
-
-buff	LITERAL1
+BitFields	KEYWORD1
+defineDataType	KEYWORD2
+dataDef	KEYWORD2
+dataDel	KEYWORD2
+set	KEYWORD2
+get	KEYWORD2
+resetMemory	KEYWORD2
+calcfreeBits	KEYWORD2
+DEL0BITS	LITERAL1
+BIT2BYTE	LITERAL2
