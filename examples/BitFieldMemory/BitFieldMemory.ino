@@ -1,4 +1,4 @@
-#include "BitFieldMemory.h"
+#include "BitFields.h"
 
 
 // EEPROM layout:
