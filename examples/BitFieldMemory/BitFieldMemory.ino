@@ -7,11 +7,11 @@
 // - The data itself is bit-packed continuously, does not require byte alignment, from StartAddr onward (no gaps).
 // - The Total EEPROM cost is 1-byte per dataUID + the bits as defined in the {bit-pattern}.
 
-#define DATATYPESDEFINED 3
+
 // Use RAM for testing.
-class bfMem : public BitFields<DATATYPESDEFINED> {
+class bfMem : public BitFields {
 public:
-  bfMem() : BitFields<DATATYPESDEFINED>(0,0x02FF) { memset(RAM_EEPROM, 0xFF, sizeof(RAM_EEPROM)); }
+  bfMem() : BitFields(0,0x02FF) { memset(RAM_EEPROM, 0xFF, sizeof(RAM_EEPROM)); }
 protected:
   uint8_t pmemRead(int _addr) override { return RAM_EEPROM[_addr]; }
   void pmemWrite(int _addr, uint8_t _value) override { RAM_EEPROM[_addr]=_value; }
