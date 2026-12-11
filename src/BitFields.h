@@ -12,7 +12,7 @@
 class BitFields {
 public:
   BitFields(uint16_t _StartAddr, uint16_t _EndAddr): StartAddr(_StartAddr), EndAddr(_EndAddr) { }
-
+  uint64_t UsedPins = 0;  // Courtesy variable only; BitFields does not use
 template <size_t N>
 bool defineDataType(uint8_t _dataType, const int (&_BitFields)[N]) { //255 fields total of 255 bits.
   if(_dataType>125)           { DBDBERROR(("BitFields::defineDataType _dataType>125 Max Supported\n")) return false; }
